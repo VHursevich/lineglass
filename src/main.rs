@@ -98,3 +98,39 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn boundaries() {
+        let h = read(&b"0\n1\n2\n3\n4294967295"[..]).unwrap();
+        assert_eq!(h.zero, 1);
+        assert_eq!(h.bins[1], 2);
+        assert_eq!(h.percentile_upper(100), Some(u32::MAX));
+        assert_eq!(h.percentile_upper(50), Some(3));
+    }
+    #[test]
+    fn nearest_ranks_are_never_understated() {
+        let mut h = Histogram::default();
+        for x in (0..1000).rev() {
+            h.add(x);
+        }
+        for p in 1..=100 {
+            let exact = 10 * p as u32 - 1;
+            let upper = h.percentile_upper(p).unwrap();
+            assert!(upper >= exact && upper < 2 * exact);
+        }
+    }
+    #[test]
+    fn comments_and_empty_streams() {
+        let h = read(&b"# test\n\n"[..]).unwrap();
+        assert_eq!(h.percentile_upper(50), None);
+        assert!(h.report(Vec::new()).is_err());
+    }
+    #[test]
+    fn reject_bad_data() {
+        assert!(read(&b"1\n-2"[..]).is_err());
+        assert!(read(&b"4294967296"[..]).is_err());
+    }
+}
