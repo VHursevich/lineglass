@@ -5,3 +5,6 @@
 
 ## 2025-04-15
 - Note nearest-rank tie-breaking rule
+
+## 2025-06-23
+- Record synthetic trace generator parameters
