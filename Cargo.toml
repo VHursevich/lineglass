@@ -2,4 +2,5 @@
 name = "lineglass"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.67"
 description = "Inspect latency streams in a fixed-size histogram"

@@ -16,7 +16,9 @@ p50 <= 31 ms    p95 <= 127 ms    p99 <= 457 ms
    256..511    ms  ▰▰▰▰ 8
 ```
 
-## Try the synthetic trace
+## Pipe in a trace
+
+Rust 1.67 or later provides the integer logarithm used to choose a bucket. No external crates are required. The sample below uses synthetic durations.
 
 ```sh
 cargo run --release < example.ms
