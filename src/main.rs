@@ -1,136 +1,90 @@
-use std::io::{self, BufRead, Write};
-use std::process;
+mod events;
+mod histogram;
+use events::{invalid, scan};
+use std::io::{self, Write};
+use std::{env, process};
 
-#[derive(Default)]
-struct Histogram {
-    // One bin for zero and one per bit length of a positive u32.
-    bins: [u64; 32],
-    zero: u64,
-    total: u64,
-    sum: u128,
-    max: u32,
+const HELP: &str = "lineglass < durations.ms
+lineglass windows WIDTH_MS LIMIT_MS SUCCESS_BP [MIN_N] < events.tsv
+Read TIMESTAMP_MS LABEL LATENCY_MS observations in chronological order.
+SUCCESS_BP is a target pass rate in basis points (9900 = 99%).
+Exit 1 for missed targets and 2 for errors.";
+
+fn number<T: std::str::FromStr>(input: &str, name: &str) -> io::Result<T> {
+    input
+        .parse()
+        .map_err(|_| invalid(format!("invalid {name}: {input}")))
 }
-
-impl Histogram {
-    fn add(&mut self, ms: u32) {
-        if ms == 0 {
-            self.zero += 1;
-        } else {
-            self.bins[ms.ilog2() as usize] += 1;
-        }
-        self.sum += ms as u128;
-        self.max = self.max.max(ms);
-        self.total += 1;
+fn basis(input: &str) -> io::Result<u32> {
+    let n = number(input, "basis points")?;
+    if n > 10_000 {
+        return Err(invalid("basis points exceed 10000"));
     }
-
-    fn ranges(&self) -> impl Iterator<Item = (u32, u32, u64)> + '_ {
-        std::iter::once((0, 0, self.zero)).chain(self.bins.iter().enumerate().map(|(i, &n)| {
-            let lo = 1u32 << i;
-            (lo, lo + (lo - 1), n)
-        }))
-    }
-
-    fn percentile_upper(&self, percent: u8) -> Option<u32> {
-        if self.total == 0 || !(1..=100).contains(&percent) {
-            return None;
-        }
-        let rank = (self.total as u128 * percent as u128 + 99) / 100;
-        let mut count = 0;
-        for (_, hi, n) in self.ranges() {
-            count += n;
-            if count as u128 >= rank {
-                return Some(hi.min(self.max));
-            }
-        }
-        None
-    }
-
-    fn report(&self, mut out: impl Write) -> io::Result<()> {
-        if self.total == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "no observations",
-            ));
-        }
-        writeln!(
-            out,
-            "n = {}    mean = {:.2} ms    max = {} ms",
-            self.total,
-            self.sum as f64 / self.total as f64,
-            self.max
-        )?;
-        for p in [50, 95, 99] {
-            write!(out, "p{p} <= {} ms    ", self.percentile_upper(p).unwrap())?;
-        }
-        writeln!(out, "\n")?;
-        let peak = self.ranges().map(|(_, _, n)| n).max().unwrap();
-        for (lo, hi, n) in self.ranges().filter(|r| r.2 > 0) {
-            let width = ((n as u128 * 32 + peak as u128 - 1) / peak as u128) as usize;
-            writeln!(out, "{lo:>6}..{hi:<6} ms  {} {n}", "▰".repeat(width))?;
-        }
-        Ok(())
-    }
+    Ok(n)
 }
-
-fn read(input: impl BufRead) -> io::Result<Histogram> {
-    let mut h = Histogram::default();
-    for (i, line) in input.lines().enumerate() {
-        let line = line?;
-        let s = line.trim();
-        if s.is_empty() || s.starts_with('#') {
-            continue;
-        }
-        let value = s.parse().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("line {}: expected whole milliseconds in u32 range", i + 1),
-            )
-        })?;
-        h.add(value);
+fn minimum(args: &[String]) -> io::Result<u64> {
+    let n = match args.first() {
+        Some(s) => number(s, "minimum count")?,
+        None => 1,
+    };
+    if n == 0 {
+        return Err(invalid("minimum count must be positive"));
     }
-    Ok(h)
+    Ok(n)
 }
-fn main() {
-    if let Err(e) = read(io::stdin().lock()).and_then(|h| h.report(io::stdout().lock())) {
-        if e.kind() != io::ErrorKind::BrokenPipe {
+fn run() -> io::Result<bool> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let mut out = io::stdout().lock();
+    match args.first().map(String::as_str) {
+        None => histogram::read(io::stdin().lock())?.report(out)?,
+        Some("--help" | "-h") => writeln!(out, "{HELP}")?,
+        Some("windows") if (4..=5).contains(&args.len()) => {
+            let width = number(&args[1], "width")?;
+            let limit = number(&args[2], "limit")?;
+            let target = basis(&args[3])?;
+            let min = minimum(&args[4..])?;
+            let mut failed = false;
+            writeln!(
+                out,
+                "start_ms\tlabel\tn\tmean_ms\tp95_le_ms\tmax_ms\tmisses\tallowed\tstatus"
+            )?;
+            scan(io::stdin().lock(), Some(width), limit, |start, groups| {
+                for (label, series) in groups {
+                    let h = &series.latency;
+                    let misses = series.misses;
+                    let allowed = series.allowed(target);
+                    let status = if h.total < min {
+                        "small"
+                    } else if misses > allowed {
+                        failed = true;
+                        "miss"
+                    } else {
+                        "pass"
+                    };
+                    writeln!(
+                        out,
+                        "{start}\t{label}\t{}\t{:.2}\t{}\t{}\t{misses}\t{allowed}\t{status}",
+                        h.total,
+                        h.sum as f64 / h.total as f64,
+                        h.percentile_upper(95).unwrap(),
+                        h.max
+                    )?;
+                }
+                Ok(())
+            })?;
+            return Ok(failed);
+        }
+        _ => return Err(invalid(HELP)),
+    }
+    Ok(false)
+}
+fn main() -> process::ExitCode {
+    match run() {
+        Ok(failed) => process::ExitCode::from(u8::from(failed)),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => process::ExitCode::SUCCESS,
+        Err(e) => {
             eprintln!("lineglass: {e}");
-            process::exit(2);
+            process::ExitCode::from(2)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn boundaries() {
-        let h = read(&b"0\n1\n2\n3\n4294967295"[..]).unwrap();
-        assert_eq!(h.zero, 1);
-        assert_eq!(h.bins[1], 2);
-        assert_eq!(h.percentile_upper(100), Some(u32::MAX));
-        assert_eq!(h.percentile_upper(50), Some(3));
-    }
-    #[test]
-    fn nearest_ranks_are_never_understated() {
-        let mut h = Histogram::default();
-        for x in (0..1000).rev() {
-            h.add(x);
-        }
-        for p in 1..=100 {
-            let exact = 10 * p as u32 - 1;
-            let upper = h.percentile_upper(p).unwrap();
-            assert!(upper >= exact && upper < 2 * exact);
-        }
-    }
-    #[test]
-    fn comments_and_empty_streams() {
-        let h = read(&b"# test\n\n"[..]).unwrap();
-        assert_eq!(h.percentile_upper(50), None);
-        assert!(h.report(Vec::new()).is_err());
-    }
-    #[test]
-    fn reject_bad_data() {
-        assert!(read(&b"1\n-2"[..]).is_err());
-        assert!(read(&b"4294967296"[..]).is_err());
     }
 }

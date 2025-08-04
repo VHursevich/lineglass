@@ -1,0 +1,23 @@
+# time_ms   route   duration_ms
+0	browse	100
+98	browse	85
+105	browse	111
+204	play	143
+290	browse	38
+355	play	83
+512	browse	84
+1000	play	108
+1011	browse	78
+1048	play	94
+1060	browse	91
+1152	browse	89
+1257	play	99
+1320	browse	110
+1403	browse	125
+2010	browse	89
+2040	browse	86
+2123	play	92
+2220	browse	87
+2444	browse	90
+2490	browse	85
+2777	search	40

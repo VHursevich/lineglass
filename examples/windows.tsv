@@ -1,0 +1,8 @@
+start_ms	label	n	mean_ms	p95_le_ms	max_ms	misses	allowed	status
+0	browse	5	83.60	111	111	1	1	pass
+0	play	2	113.00	143	143	1	0	small
+1000	browse	5	98.60	125	125	2	1	miss
+1000	play	3	100.33	108	108	1	0	miss
+2000	browse	5	87.40	90	90	0	1	pass
+2000	play	1	92.00	92	92	0	0	small
+2000	search	1	40.00	40	40	0	0	small
