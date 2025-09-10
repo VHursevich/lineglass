@@ -1,0 +1,17 @@
+# time_ms   route   duration_ms
+0	browse	81
+2	browse	84
+4	play	108
+25	play	122
+89	browse	90
+104	browse	84
+210	browse	74
+310	play	90
+412	browse	91
+701	browse	97
+760	play	113
+768	play	72
+801	browse	86
+928	browse	88
+930	feed	109
+995	browse	111

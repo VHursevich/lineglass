@@ -8,4 +8,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test && cargo run --quiet < example.ms
+      - run: cargo test --locked && cargo run --quiet < example.ms

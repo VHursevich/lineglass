@@ -1,3 +1,4 @@
+mod compare;
 mod events;
 mod histogram;
 use events::{invalid, scan};
@@ -6,9 +7,12 @@ use std::{env, process};
 
 const HELP: &str = "lineglass < durations.ms
 lineglass windows WIDTH_MS LIMIT_MS SUCCESS_BP [MIN_N] < events.tsv
-Read TIMESTAMP_MS LABEL LATENCY_MS observations in chronological order.
+lineglass compare BEFORE AFTER LIMIT_MS TOLERANCE_BP [MIN_N]
+Read TIMESTAMP_MS LABEL LATENCY_MS events (sort by timestamp for windows).
 SUCCESS_BP is a target pass rate in basis points (9900 = 99%).
-Exit 1 for missed targets and 2 for errors.";
+TOLERANCE_BP is the allowed change in miss rate (100 = 1 percentage point).
+Exit 1 for missed targets, regressions or missing labels, 2 for errors,
+3 if no series reaches MIN_N and no regressions have been recorded.";
 
 fn number<T: std::str::FromStr>(input: &str, name: &str) -> io::Result<T> {
     input
@@ -32,7 +36,23 @@ fn minimum(args: &[String]) -> io::Result<u64> {
     }
     Ok(n)
 }
-fn run() -> io::Result<bool> {
+#[derive(Default)]
+struct Verdict {
+    eligible: bool,
+    failed: bool,
+}
+impl Verdict {
+    fn code(self) -> u8 {
+        if self.failed {
+            1
+        } else if !self.eligible {
+            3
+        } else {
+            0
+        }
+    }
+}
+fn run() -> io::Result<u8> {
     let args: Vec<_> = env::args().skip(1).collect();
     let mut out = io::stdout().lock();
     match args.first().map(String::as_str) {
@@ -43,7 +63,7 @@ fn run() -> io::Result<bool> {
             let limit = number(&args[2], "limit")?;
             let target = basis(&args[3])?;
             let min = minimum(&args[4..])?;
-            let mut failed = false;
+            let mut verdict = Verdict::default();
             writeln!(
                 out,
                 "start_ms\tlabel\tn\tmean_ms\tp95_le_ms\tmax_ms\tmisses\tallowed\tstatus"
@@ -53,10 +73,11 @@ fn run() -> io::Result<bool> {
                     let h = &series.latency;
                     let misses = series.misses;
                     let allowed = series.allowed(target);
+                    verdict.eligible |= h.total >= min;
                     let status = if h.total < min {
                         "small"
                     } else if misses > allowed {
-                        failed = true;
+                        verdict.failed = true;
                         "miss"
                     } else {
                         "pass"
@@ -72,15 +93,23 @@ fn run() -> io::Result<bool> {
                 }
                 Ok(())
             })?;
-            return Ok(failed);
+            return Ok(verdict.code());
+        }
+        Some("compare") if (5..=6).contains(&args.len()) => {
+            let limit = number(&args[3], "limit")?;
+            let tolerance = basis(&args[4])?;
+            let min = minimum(&args[5..])?;
+            let before = compare::load(&args[1], limit)?;
+            let after = compare::load(&args[2], limit)?;
+            return compare::report(&before, &after, tolerance, min, out);
         }
         _ => return Err(invalid(HELP)),
     }
-    Ok(false)
+    Ok(0)
 }
 fn main() -> process::ExitCode {
     match run() {
-        Ok(failed) => process::ExitCode::from(u8::from(failed)),
+        Ok(code) => process::ExitCode::from(code),
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("lineglass: {e}");
