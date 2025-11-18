@@ -1,5 +1,5 @@
 //! Group latency observations without storing all the raw samples.
-use crate::histogram::Histogram;
+use lineglass::Sketch;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
 
@@ -8,17 +8,17 @@ pub type Groups = BTreeMap<String, Series>;
 
 #[derive(Default)]
 pub struct Series {
-    pub latency: Histogram,
+    pub latency: Sketch,
     pub misses: u64,
 }
 
 impl Series {
     pub fn rate_bp(&self) -> u32 {
-        let n = self.latency.total as u128;
+        let n = self.latency.count() as u128;
         ((self.misses as u128 * 10_000 + n / 2) / n) as u32
     }
     pub fn allowed(&self, success_bp: u32) -> u64 {
-        (self.latency.total as u128 * (10_000 - success_bp) as u128 / 10_000) as u64
+        (self.latency.count() as u128 * (10_000 - success_bp) as u128 / 10_000) as u64
     }
 }
 
@@ -52,7 +52,7 @@ fn parse(line: &str) -> Option<Event<'_>> {
 /// Flush a completed time window to a caller-supplied sink. Without a
 /// window, aggregate over the entire trace and accept any input order.
 pub fn scan(
-    input: impl BufRead,
+    mut input: impl BufRead,
     width: Option<u64>,
     limit: u32,
     mut emit: impl FnMut(u64, Groups) -> io::Result<()>,
@@ -63,13 +63,19 @@ pub fn scan(
     if width == Some(0) {
         return Err(invalid("window must be positive"));
     }
-    for (number, raw) in input.lines().enumerate() {
-        let line = raw?;
-        let line = line.trim();
+    let mut buffer = String::new();
+    let mut number = 0u64;
+    loop {
+        buffer.clear();
+        if input.read_line(&mut buffer)? == 0 {
+            break;
+        }
+        number += 1;
+        let line = buffer.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let err = |why: &str| invalid(format!("line {}: {why}", number + 1));
+        let err = |why: &str| invalid(format!("line {number}: {why}"));
         let event = parse(line).ok_or_else(|| err("expected timestamp_ms label latency_ms"))?;
         if let Some(window) = width {
             if event.time < last {
@@ -90,7 +96,7 @@ pub fn scan(
             None if full => return Err(err("more than 256 labels")),
             None => groups.entry(event.label.to_owned()).or_default(),
         };
-        series.latency.add(event.ms);
+        series.latency.record(event.ms).map_err(invalid)?;
         series.misses += u64::from(event.ms > limit);
     }
     if groups.is_empty() {

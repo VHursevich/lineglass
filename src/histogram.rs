@@ -71,22 +71,39 @@ impl Histogram {
     }
 }
 
-pub fn read(input: impl BufRead) -> io::Result<Histogram> {
-    let mut h = Histogram::default();
-    for (i, line) in input.lines().enumerate() {
-        let line = line?;
-        let s = line.trim();
+pub fn samples(
+    mut input: impl BufRead,
+    mut consume: impl FnMut(u32) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut buffer = String::new();
+    let mut number = 0u64;
+    loop {
+        buffer.clear();
+        if input.read_line(&mut buffer)? == 0 {
+            break;
+        }
+        number += 1;
+        let s = buffer.trim();
         if s.is_empty() || s.starts_with('#') {
             continue;
         }
         let value = s.parse().map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("line {}: expected whole milliseconds in u32 range", i + 1),
+                format!("line {number}: expected whole milliseconds in u32 range"),
             )
         })?;
-        h.add(value);
+        consume(value)?;
     }
+    Ok(())
+}
+
+pub fn read(input: impl BufRead) -> io::Result<Histogram> {
+    let mut h = Histogram::default();
+    samples(input, |n| {
+        h.add(n);
+        Ok(())
+    })?;
     Ok(h)
 }
 #[cfg(test)]

@@ -31,15 +31,15 @@ pub fn report(
         out,
         "label\told_n\tnew_n\told_miss_bp\tnew_miss_bp\tdelta_bp\tstatus"
     )?;
-    let count = |s: Option<&Series>| s.map_or(0, |s| s.latency.total);
+    let count = |s: Option<&Series>| s.map_or(0, |s| s.latency.count());
     let rate = |s: Option<&Series>| s.map_or_else(|| "-".into(), |s| s.rate_bp().to_string());
     for label in labels {
         let (a, b) = (left.get(label), right.get(label));
         let (delta, status) = match (a, b) {
             (Some(old), Some(new)) => {
-                verdict.eligible |= old.latency.total.min(new.latency.total) >= min;
+                verdict.eligible |= old.latency.count().min(new.latency.count()) >= min;
                 let delta = new.rate_bp() as i32 - old.rate_bp() as i32;
-                let status = if old.latency.total.min(new.latency.total) < min {
+                let status = if old.latency.count().min(new.latency.count()) < min {
                     "small"
                 } else if delta > tolerance as i32 {
                     verdict.failed = true;

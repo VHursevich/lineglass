@@ -1,11 +1,16 @@
 mod compare;
 mod events;
 mod histogram;
+mod snapshots;
 use events::{invalid, scan};
 use std::io::{self, Write};
 use std::{env, process};
 
 const HELP: &str = "lineglass < durations.ms
+lineglass pack < durations.ms > sample.lg
+lineglass merge SHARD... > combined.lg
+lineglass report SHARD...
+Use - for a single snapshot on stdin.
 lineglass windows WIDTH_MS LIMIT_MS SUCCESS_BP [MIN_N] < events.tsv
 lineglass compare BEFORE AFTER LIMIT_MS TOLERANCE_BP [MIN_N]
 Read TIMESTAMP_MS LABEL LATENCY_MS events (sort by timestamp for windows).
@@ -58,6 +63,22 @@ fn run() -> io::Result<u8> {
     match args.first().map(String::as_str) {
         None => histogram::read(io::stdin().lock())?.report(out)?,
         Some("--help" | "-h") => writeln!(out, "{HELP}")?,
+        Some("pack") if args.len() == 1 => {
+            let mut sketch = lineglass::Sketch::default();
+            histogram::samples(io::stdin().lock(), |ms| sketch.record(ms).map_err(invalid))?;
+            if sketch.count() == 0 {
+                return Err(invalid("no observations"));
+            }
+            out.write_all(&sketch.encode())?;
+        }
+        Some("merge" | "report") if args.len() > 1 => {
+            let sketch = snapshots::read(&args[1..])?;
+            if args[0] == "merge" {
+                out.write_all(&sketch.encode())?;
+            } else {
+                snapshots::report(&sketch, out)?;
+            }
+        }
         Some("windows") if (4..=5).contains(&args.len()) => {
             let width = number(&args[1], "width")?;
             let limit = number(&args[2], "limit")?;
@@ -73,8 +94,8 @@ fn run() -> io::Result<u8> {
                     let h = &series.latency;
                     let misses = series.misses;
                     let allowed = series.allowed(target);
-                    verdict.eligible |= h.total >= min;
-                    let status = if h.total < min {
+                    verdict.eligible |= h.count() >= min;
+                    let status = if h.count() < min {
                         "small"
                     } else if misses > allowed {
                         verdict.failed = true;
@@ -85,10 +106,10 @@ fn run() -> io::Result<u8> {
                     writeln!(
                         out,
                         "{start}\t{label}\t{}\t{:.2}\t{}\t{}\t{misses}\t{allowed}\t{status}",
-                        h.total,
-                        h.sum as f64 / h.total as f64,
-                        h.percentile_upper(95).unwrap(),
-                        h.max
+                        h.count(),
+                        h.sum() as f64 / h.count() as f64,
+                        h.quantile(9500).unwrap().1,
+                        h.range().unwrap().1
                     )?;
                 }
                 Ok(())

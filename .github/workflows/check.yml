@@ -9,3 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --locked && cargo run --quiet < example.ms
+      - name: Compare eight merged shards with exact nearest ranks
+        run: |
+          set -o pipefail
+          cargo run --quiet --locked --example tail -- verify 1000000 | tail -n +2 | cmp - examples/quantiles.tsv
