@@ -1,6 +1,10 @@
 # Lineglass
 
-A latency histogram for the end of a shell pipeline. Read one duration per line, keep 33 counters, and see how far the tail extends.
+[Inspect the 30-second replay](https://vhursevich.github.io/lineglass/). The `browse` route misses its target for five seconds. At 8,000 ms the miss rate reaches 25.2%, up from 3.9% in the first window. Pick `write` to see a later three-second slowdown. Pin a different baseline or switch to p95 to compare both windows.
+
+Lineglass is a Rust CLI with two inputs. Use plain durations for a quick histogram or [mergeable snapshots](SKETCH.md). For timestamped events, measure exact threshold misses by route and compare runs.
+
+## A quick histogram
 
 ```text
 n = 240    mean = 42.75 ms    max = 457 ms
@@ -56,7 +60,22 @@ start_ms  label    n   mean_ms   p95_le_ms  max_ms  misses  allowed  status
 
 Look at `browse` at 1000 ms. Its mean looks fine. Two of five requests missed the cutoff and it only had room for one. The command exits with 1. Its [actual output](examples/windows.tsv) uses tabs.
 
-`windows WIDTH_MS LIMIT_MS SUCCESS_BP [MIN_N]` splits an ordered trace at multiples of WIDTH_MS starting at zero. An event on a boundary starts the next window. Empty windows are skipped, the last window is flushed at EOF, and labels are sorted within a window. A duration exactly at LIMIT_MS passes. The allowed miss count is the floor of `n × (10000 − SUCCESS_BP) / 10000`. The p95 column is still a histogram bound.
+`windows WIDTH_MS LIMIT_MS SUCCESS_BP [MIN_N]` splits an ordered trace at multiples of WIDTH_MS starting at zero. An event on a boundary starts the next window. Empty windows are skipped, the last window is flushed at EOF, and labels are sorted within a window. A duration exactly at LIMIT_MS passes. The allowed miss count is the floor of `n × (10000 − SUCCESS_BP) / 10000`. The p95 column is a [464-bin sketch](SKETCH.md) upper bound. It is exact below 32 ms, with less than 6.25% overstatement for positive durations. The pass/fail decision uses exact counts.
+
+## Open your own windows
+
+The [viewer](https://vhursevich.github.io/lineglass/) reads the resulting TSV locally. It accepts up to 50,000 rows and 8 MiB. The slider follows observed starts in order. Missing routes are blank. On a narrow display, grouped columns use the peak value and worst status within each column. Select an individual window with the slider for its exact counts.
+
+Rebuild the synthetic replay with these commands.
+
+```sh
+cargo run --quiet --locked --example tail -- replay > replay.tsv
+target/release/lineglass windows 1000 200 9300 200 < replay.tsv > windows.tsv
+```
+
+The second command exits 1 because both injected slowdowns break the target. Open `windows.tsv` from the viewer or serve the files locally with `python3 -m http.server 8080 --bind 127.0.0.1 --directory docs`. The page loads the example at startup. Opening a local report does not upload it.
+
+For a separate check on distribution tails, [compare pooled quantiles with eight merged shards](SKETCH.md#repeat-the-comparison-against-a-sorted-vector). One million synthetic durations yield an exact p99.9 of 7,801 ms inside a 7,680–7,935 ms interval.
 
 ## Compare runs without mixing routes
 
@@ -68,7 +87,7 @@ In this [comparison](examples/changes.tsv), the miss rate for `browse` climbs fr
 
 `compare BEFORE AFTER LIMIT_MS TOLERANCE_BP [MIN_N]` reads two files in any order. It aggregates each label across its whole trace and rounds each miss rate to the nearest basis point (0.01 percentage points, ties up) before subtraction. An increase equal to the tolerance passes. This is a deterministic check on observations, with no inference about future requests.
 
-Both commands expect three whitespace-separated fields. Timestamps fit u64 and durations fit u32. A label starts with an ASCII letter or digit and may also contain `/._-:`, up to 80 bytes total. Use stable labels, e.g. `album/:id`. The limit is 256 distinct labels per active window or per input file in comparison mode. The histogram state scales with that label count and the reader holds one input line.
+The windows and compare commands expect three whitespace-separated fields. Timestamps fit u64 and durations fit u32. A label starts with an ASCII letter or digit and may also contain `/._-:`, up to 80 bytes total. Use stable labels, e.g. `album/:id`. The limit is 256 distinct labels per active window or per input file in comparison mode. The histogram state scales with that label count and the reader holds one input line.
 
 | Exit | Meaning |
 | --- | --- |

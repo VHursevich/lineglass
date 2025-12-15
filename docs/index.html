@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lineglass · latency windows</title>
+  <link rel="stylesheet" href="screen.css">
+  <script type="module" src="viewer.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Lineglass</h1>
+      <span>Latency windows</span>
+      <button id="open">Open TSV</button>
+      <input id="file" type="file" accept=".tsv,.txt,text/tab-separated-values" hidden>
+      <button id="demo">Example</button>
+    </header>
+    <p id="error" role="alert"></p>
+    <div id="view" hidden>
+      <div class="filters">
+        <label>Route <select id="route"></select></label>
+        <label>Height <select id="metric">
+          <option value="rate">Miss rate</option>
+          <option value="upper">p95 upper bound</option>
+          <option value="mean">Mean latency</option>
+        </select></label>
+        <div class="legend"><span>Pass</span><span>Miss</span><span>Small</span></div>
+      </div>
+      <div class="headline">
+        <strong id="value"></strong>
+        <span id="status"></span>
+      </div>
+      <p id="totals"></p>
+      <canvas id="chart" role="img" aria-label="Observed latency windows, coloured by budget status"></canvas>
+      <input type="range" min="0" step="1" value="0" id="position" aria-label="Select a window">
+      <div class="scale"><span id="first"></span><span id="last"></span></div>
+      <p id="compression"></p>
+      <div class="compare">
+        <h2>Window comparison</h2>
+        <button id="pin">Pin current as baseline</button>
+      </div>
+      <table>
+        <thead><tr><th>Measure</th><th>Baseline</th><th>Current</th></tr></thead>
+        <tbody id="metrics"></tbody>
+      </table>
+      <p id="details"></p>
+    </div>
+    <footer>
+      <p id="source"></p>
+      <p>Each position is an observed window start in milliseconds. Empty periods are skipped. A blank bar means this route has no data at that start. A small sample is outside the budget check.</p>
+      <p>Load the tab-separated output of <code>lineglass windows</code>. Files stay in this tab. <a href="demo.tsv">Sample TSV</a> · <a href="https://github.com/VHursevich/lineglass">Source and commands</a></p>
+    </footer>
+  </main>
+</body>
+</html>

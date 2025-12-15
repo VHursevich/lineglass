@@ -13,3 +13,12 @@ jobs:
         run: |
           set -o pipefail
           cargo run --quiet --locked --example tail -- verify 1000000 | tail -n +2 | cmp - examples/quantiles.tsv
+      - name: Replay both route slowdowns for the window viewer
+        run: |
+          set -o pipefail
+          cargo run --quiet --locked --example tail -- replay > /tmp/lineglass-events.tsv
+          result=0
+          cargo run --quiet --locked -- windows 1000 200 9300 200 < /tmp/lineglass-events.tsv > /tmp/lineglass-demo.tsv || result=$?
+          test "$result" = 1
+          cmp /tmp/lineglass-demo.tsv docs/demo.tsv
+          node --test tests/windows.test.mjs
